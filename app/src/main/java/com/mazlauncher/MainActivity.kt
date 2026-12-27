@@ -167,7 +167,7 @@ class MainActivity : Activity() {
             hint = "Поиск приложений..."
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = rounded(panel)
         }
@@ -349,59 +349,187 @@ class MainActivity : Activity() {
 
     private fun showApps() {
         root = makeRoot()
-        root.addView(text("Приложения", 25f, accent, true))
-        gap(root)
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        header.addView(
+            text("Приложения", 25f, accent, true),
+            LinearLayout.LayoutParams(0, dp(48), 1f)
+        )
+
+        root.addView(header)
+
+        gap(root, 8)
 
         val search = EditText(this).apply {
-            hint = "Поиск..."
+            hint = "Поиск приложений..."
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
-            singleLine = true
+            textSize = 15f
+            setSingleLine(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             background = rounded(panel)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        root.addView(search)
 
-        val scroll = ScrollView(this)
-        val list = LinearLayout(this).apply {
+        root.addView(
+            search,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            )
+        )
+
+        gap(root, 12)
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+        }
+
+        val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        scroll.addView(list)
-        root.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
+
+        scroll.addView(grid)
+
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        val empty = text(
+            "Приложения не найдены",
+            16f,
+            Color.LTGRAY
+        ).apply {
+            gravity = Gravity.CENTER
+            visibility = android.view.View.GONE
+        }
+
+        root.addView(
+            empty,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(70)
+            )
+        )
 
         fun fill(query: String) {
-            list.removeAllViews()
+            grid.removeAllViews()
 
-            val intent = Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER)
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
 
             val apps = packageManager.queryIntentActivities(intent, 0)
                 .distinctBy { it.activityInfo.packageName }
                 .filter {
                     it.loadLabel(packageManager).toString()
-                        .contains(query, true)
+                        .contains(query.trim(), ignoreCase = true)
                 }
                 .sortedBy {
                     it.loadLabel(packageManager).toString().lowercase()
                 }
 
-            for (app in apps) {
-                val item = button(
-                    app.loadLabel(packageManager).toString()
-                ) {
-                    val launch = packageManager.getLaunchIntentForPackage(
-                        app.activityInfo.packageName
-                    )
-                    if (launch != null) startActivity(launch)
+            empty.visibility =
+                if (apps.isEmpty()) android.view.View.VISIBLE
+                else android.view.View.GONE
+
+            val columns = 4
+
+            apps.chunked(columns).forEach { group ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
                 }
 
-                list.addView(item, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(54)
-                ).apply {
-                    bottomMargin = dp(7)
-                })
+                group.forEach { app ->
+                    val cell = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                        setPadding(dp(3), dp(8), dp(3), dp(8))
+                        isClickable = true
+                        isFocusable = true
+                        background = android.util.TypedValue().let {
+                            val out = android.util.TypedValue()
+                            theme.resolveAttribute(
+                                android.R.attr.selectableItemBackground,
+                                out,
+                                true
+                            )
+                            if (out.resourceId != 0)
+                                getDrawable(out.resourceId)
+                            else null
+                        }
+
+                        setOnClickListener {
+                            val launch = packageManager
+                                .getLaunchIntentForPackage(
+                                    app.activityInfo.packageName
+                                )
+
+                            if (launch != null) {
+                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(launch)
+                            }
+                        }
+                    }
+
+                    val icon = ImageView(this).apply {
+                        setImageDrawable(app.loadIcon(packageManager))
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+
+                    cell.addView(
+                        icon,
+                        LinearLayout.LayoutParams(dp(48), dp(48))
+                    )
+
+                    val label = text(
+                        app.loadLabel(packageManager).toString(),
+                        11f,
+                        Color.WHITE
+                    ).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
+
+                    cell.addView(
+                        label,
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            dp(34)
+                        )
+                    )
+
+                    row.addView(
+                        cell,
+                        LinearLayout.LayoutParams(0, dp(96), 1f)
+                    )
+                }
+
+                repeat(columns - group.size) {
+                    row.addView(
+                        android.view.View(this),
+                        LinearLayout.LayoutParams(0, dp(96), 1f)
+                    )
+                }
+
+                grid.addView(
+                    row,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
             }
         }
 
@@ -416,13 +544,20 @@ class MainActivity : Activity() {
                 s: CharSequence?, start: Int, before: Int, count: Int
             ) {
                 fill(s?.toString() ?: "")
+                scroll.scrollTo(0, 0)
             }
 
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        gap(root)
-        root.addView(button("⌂   На главный экран") { showHome() })
+        gap(root, 8)
+
+        root.addView(
+            button("⌂   На главный экран") {
+                showHome()
+            }
+        )
+
         setContentView(root)
     }
 

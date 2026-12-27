@@ -6,3 +6,12 @@ local.properties
 *.keystore
 *.apk
 *.aab
+
+# Signing keys
+keystore.properties
+*.jks
+*.keystore
+
+# Temporary files
+*.bak
+build.log
