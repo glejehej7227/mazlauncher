@@ -1,4 +1,15 @@
 package com.mazlauncher
+import android.os.Looper
+import android.location.LocationManager
+import android.location.LocationListener
+import android.location.Location
+import android.content.pm.PackageManager
+import android.Manifest
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import android.net.Uri
+import android.app.AlertDialog
 
 import android.app.Activity
 import android.appwidget.AppWidgetHost
@@ -25,6 +36,7 @@ class MainActivity : Activity() {
         const val PICK_WIDGET = 4101
         const val BIND_WIDGET = 4102
         const val CONFIG_WIDGET = 4103
+    const val WEATHER_PERMISSION_REQUEST = 5201
     }
 
     private val bg = Color.rgb(13, 10, 28)
@@ -37,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var manager: AppWidgetManager
 
     private var pendingWidgetId = -1
+    private lateinit var weatherText: TextView
     private var listening = false
 
     private val preferences by lazy {
@@ -53,6 +66,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
 
         showHome()
+        requestWeatherLocation()
     }
 
     override fun onStart() {
@@ -161,6 +175,16 @@ class MainActivity : Activity() {
         date.gravity = Gravity.CENTER
         content.addView(date)
 
+        // MAZ_PIXEL_WEATHER
+        weatherText = text("Погода: определяем местоположение...", 15f)
+        weatherText.gravity = Gravity.CENTER
+        weatherText.setPadding(dp(16), dp(18), dp(16), dp(18))
+        weatherText.background = rounded(panel)
+        content.addView(weatherText, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(82)
+        ))
+        gap(content, 18)
+
         gap(content, 22)
 
         val search = EditText(this).apply {
@@ -201,6 +225,166 @@ class MainActivity : Activity() {
         ))
 
         setContentView(root)
+    }
+
+
+    // MAZ_PIXEL_WEATHER
+    private fun requestWeatherLocation() {
+        val coarse = checkSelfPermission(
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val fine = checkSelfPermission(
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!coarse && !fine) {
+            requestPermissions(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ),
+                WEATHER_PERMISSION_REQUEST
+            )
+            return
+        }
+
+        try {
+            val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+            val providers = mutableListOf<String>()
+
+            if (coarse) providers.add(LocationManager.NETWORK_PROVIDER)
+            if (fine) providers.add(LocationManager.GPS_PROVIDER)
+
+            var best: Location? = null
+
+            for (provider in providers) {
+                try {
+                    val location = lm.getLastKnownLocation(provider)
+                    if (location != null &&
+                        (best == null || location.time > best!!.time)) {
+                        best = location
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (best != null) {
+                loadWeather(best!!.latitude, best!!.longitude)
+                return
+            }
+
+            weatherText.text = "Получаем местоположение..."
+
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    try {
+                        lm.removeUpdates(this)
+                    } catch (_: Exception) {}
+                    loadWeather(location.latitude, location.longitude)
+                }
+
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+                override fun onStatusChanged(
+                    provider: String?,
+                    status: Int,
+                    extras: android.os.Bundle?
+                ) {}
+            }
+
+            var requested = false
+            for (provider in providers) {
+                try {
+                    if (lm.isProviderEnabled(provider)) {
+                        lm.requestSingleUpdate(
+                            provider, listener, Looper.getMainLooper()
+                        )
+                        requested = true
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (!requested) {
+                weatherText.text = "Включи геолокацию в настройках Android"
+            }
+
+        } catch (_: Exception) {
+            weatherText.text = "Не удалось получить местоположение"
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode, permissions, grantResults
+        )
+
+        if (requestCode == WEATHER_PERMISSION_REQUEST) {
+            if (grantResults.any {
+                it == PackageManager.PERMISSION_GRANTED
+            }) {
+                requestWeatherLocation()
+            } else {
+                weatherText.text = "Разреши геолокацию для отображения погоды"
+            }
+        }
+    }
+
+    private fun loadWeather(latitude: Double, longitude: Double) {
+        Thread {
+            try {
+                val address =
+                    "https://api.open-meteo.com/v1/forecast" +
+                    "?latitude=$latitude&longitude=$longitude" +
+                    "&current=temperature_2m,weather_code,wind_speed_10m" +
+                    "&timezone=auto"
+
+                val connection = URL(address).openConnection()
+                    as HttpURLConnection
+
+                connection.connectTimeout = 10000
+                connection.readTimeout = 10000
+                connection.requestMethod = "GET"
+
+                val result = connection.inputStream.bufferedReader().use {
+                    it.readText()
+                }
+                connection.disconnect()
+
+                val current = JSONObject(result).getJSONObject("current")
+                val temperature = current.getDouble("temperature_2m")
+                val wind = current.getDouble("wind_speed_10m")
+                val code = current.getInt("weather_code")
+
+                val description = when (code) {
+                    0 -> "Ясно"
+                    1, 2 -> "Переменная облачность"
+                    3 -> "Облачно"
+                    45, 48 -> "Туман"
+                    51, 53, 55, 56, 57 -> "Морось"
+                    61, 63, 65, 66, 67 -> "Дождь"
+                    71, 73, 75, 77 -> "Снег"
+                    80, 81, 82 -> "Ливень"
+                    85, 86 -> "Снегопад"
+                    95, 96, 99 -> "Гроза"
+                    else -> "Погода обновлена"
+                }
+
+                runOnUiThread {
+                    weatherText.text =
+                        "$description  •  ${temperature.toInt()}°C\n" +
+                        "Ветер: ${wind.toInt()} км/ч"
+                }
+
+            } catch (_: Exception) {
+                runOnUiThread {
+                    weatherText.text = "Погода временно недоступна"
+                }
+            }
+        }.start()
     }
 
     private fun savedIds(): MutableSet<String> {
@@ -602,6 +786,10 @@ class MainActivity : Activity() {
         ))
         gap(root)
         root.addView(button("Назад") { showHome() })
+        root.addView(button("↻ Проверить обновления") {
+            checkUpdates()
+        })
+        gap(root)
         setContentView(root)
     }
 
@@ -609,4 +797,53 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         showHome()
     }
+
+private fun checkUpdates() {
+    Thread {
+        try {
+            val url = URL("https://api.github.com/repos/glejehej7227/mazlauncher/releases/latest")
+            val connection = url.openConnection() as HttpURLConnection
+            connection.connectTimeout = 10000
+            connection.readTimeout = 10000
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            connection.disconnect()
+
+            val json = JSONObject(response)
+            val tag = json.getString("tag_name")
+            val assets = json.getJSONArray("assets")
+            var apkUrl = ""
+
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                if (asset.getString("name").endsWith(".apk", true)) {
+                    apkUrl = asset.getString("browser_download_url")
+                    break
+                }
+            }
+
+            runOnUiThread {
+                val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+                if (tag.removePrefix("v") != current.removePrefix("v") && apkUrl.isNotEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Доступно обновление $tag")
+                        .setMessage("Установлена версия $current")
+                        .setPositiveButton("Скачать") { _, _ ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                        }
+                        .setNegativeButton("Позже", null)
+                        .show()
+                } else {
+                    Toast.makeText(this, "Установлена последняя версия", Toast.LENGTH_LONG).show()
+                }
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }.start()
+}
+
 }
