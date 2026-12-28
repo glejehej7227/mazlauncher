@@ -52,6 +52,92 @@ class MainActivity : Activity() {
     private lateinit var weatherText: TextView
     private var listening = false
 
+    // MAZ_SWIPE_SYSTEM
+    private var currentScreen = "home"
+    private var homePage = 0
+private var swipeStartX = 0f
+    private var swipeStartY = 0f
+
+    private var multiFingerGesture = false
+
+    override fun dispatchTouchEvent(
+        event: android.view.MotionEvent
+    ): Boolean {
+        if (currentScreen == "apps" || currentFocus is EditText) {
+            return super.dispatchTouchEvent(event)
+        }
+
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                swipeStartX = event.x
+                swipeStartY = event.y
+                multiFingerGesture = false
+            }
+
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.pointerCount >= 2) {
+                    multiFingerGesture = true
+                }
+            }
+
+            android.view.MotionEvent.ACTION_UP -> {
+                val dx = event.x - swipeStartX
+                val dy = event.y - swipeStartY
+                val threshold = dp(55)
+
+                if (multiFingerGesture) {
+                    showSettings()
+                    multiFingerGesture = false
+                    return true
+                }
+
+                if (maxOf(
+                    kotlin.math.abs(dx),
+                    kotlin.math.abs(dy)
+                ) > threshold) {
+                    if (kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                        if (dy < -threshold) {
+                            showApps()
+                            return true
+                        }
+
+                        if (dy > threshold) {
+                            showSettings()
+                            return true
+                        }
+                    } else {
+                        if (dx > threshold && currentScreen == "home" && homePage > 0) {
+                            homePage--
+                            showHome()
+                            return true
+                        }
+
+                        if (dx > threshold && currentScreen != "home") {
+                            showHome()
+                            return true
+                        }
+
+                        if (dx < -threshold) {
+                            if (currentScreen == "home" && homePage < 2) {
+                                homePage++
+                                showHome()
+                                return true
+                            }
+                            showApps()
+                            return true
+                        }
+                    }
+                }
+            }
+
+            android.view.MotionEvent.ACTION_CANCEL -> {
+                multiFingerGesture = false
+            }
+        }
+
+        return super.dispatchTouchEvent(event)
+    }
+
     private val preferences by lazy {
         getSharedPreferences("mazlauncher", MODE_PRIVATE)
     }
@@ -66,7 +152,6 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
 
         showHome()
-        requestWeatherLocation()
     }
 
     override fun onStart() {
@@ -118,7 +203,25 @@ class MainActivity : Activity() {
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
+            setOnLongClickListener {
+                showDesktopMenu()
+                true
+            }
         }
+
+    private fun attachGlobalLongPress(view: android.view.View) {
+        view.isLongClickable = true
+        view.setOnLongClickListener {
+            showDesktopMenu()
+            true
+        }
+
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                attachGlobalLongPress(view.getChildAt(i))
+            }
+        }
+    }
 
     private fun gap(parent: LinearLayout, height: Int = 12) {
         parent.addView(
@@ -132,22 +235,52 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
             setBackgroundColor(bg)
+            isLongClickable = true
+            setOnLongClickListener {
+                showDesktopMenu()
+                true
+            }
         }
+
 
     private fun showHome() {
-        root = makeRoot()
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        currentScreen = "home"
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+            try {
+                background = android.app.WallpaperManager
+                    .getInstance(this@MainActivity).drawable
+            } catch (_: Exception) {
+                setBackgroundColor(bg)
+            }
         }
 
-        header.addView(
-            text("MAZLAUNCHER", 23f, accent, true),
-            LinearLayout.LayoutParams(0, dp(48), 1f)
-        )
-        header.addView(text("1.0", 14f, Color.LTGRAY))
-        root.addView(header)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        window.decorView.systemUiVisibility =
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+
+        val clock = text(
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+            48f, Color.WHITE, true
+        ).apply { gravity = Gravity.CENTER }
+
+        root.addView(clock, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(85)
+        ))
+
+        val date = text(
+            SimpleDateFormat("EEEE, d MMMM", Locale.getDefault())
+                .format(Date()),
+            15f, Color.WHITE
+        ).apply { gravity = Gravity.CENTER }
+
+        root.addView(date, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(32)
+        ))
 
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply {
@@ -155,80 +288,178 @@ class MainActivity : Activity() {
         }
         scroll.addView(content)
 
-        val clock = text(
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
-            44f,
-            Color.WHITE,
-            true
-        )
-        clock.gravity = Gravity.CENTER
-        content.addView(clock)
-
-        val date = text(
-            SimpleDateFormat(
-                "EEEE, d MMMM yyyy",
-                Locale.getDefault()
-            ).format(Date()),
-            15f,
-            Color.LTGRAY
-        )
-        date.gravity = Gravity.CENTER
-        content.addView(date)
-
-        // MAZ_PIXEL_WEATHER
-        weatherText = text("Погода: определяем местоположение...", 15f)
-        weatherText.gravity = Gravity.CENTER
-        weatherText.setPadding(dp(16), dp(18), dp(16), dp(18))
-        weatherText.background = rounded(panel)
-        content.addView(weatherText, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(82)
-        ))
-        gap(content, 18)
-
-        gap(content, 22)
-
-        val search = EditText(this).apply {
-            hint = "Поиск приложений..."
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            setSingleLine(true)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = rounded(panel)
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
         }
-        content.addView(search, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
-        ))
-        search.setOnClickListener { showApps() }
 
-        gap(content, 18)
-        content.addView(button("▦   Все приложения") { showApps() })
-        gap(content, 10)
-        content.addView(button("＋   Добавить виджет") {
-            pickWidget()
-        })
-        gap(content, 10)
-        content.addView(button("⚙   Настройки") { showSettings() })
+        val apps = packageManager.queryIntentActivities(intent, 0)
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy {
+                it.loadLabel(packageManager).toString().lowercase()
+            }
 
-        gap(content, 20)
-        content.addView(text("Мои виджеты", 19f, accent, true))
-        gap(content, 8)
+        val grid = android.widget.GridLayout(this).apply {
+            columnCount = 4
+            alignmentMode = android.widget.GridLayout.ALIGN_BOUNDS
+            useDefaultMargins = true
+        }
+
+        apps.drop(homePage * 16).take(16).forEach { app ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setOnClickListener {
+                    packageManager.getLaunchIntentForPackage(
+                        app.activityInfo.packageName
+                    )?.let { startActivity(it) }
+                }
+            }
+
+            val icon = ImageView(this).apply {
+                setImageDrawable(app.loadIcon(packageManager))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            cell.addView(icon, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+            val label = text(
+                app.loadLabel(packageManager).toString(),
+                11f, Color.WHITE
+            ).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            cell.addView(label, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
+            ))
+
+            grid.addView(cell, android.widget.GridLayout.LayoutParams().apply {
+                width = 0
+                height = dp(94)
+                columnSpec = android.widget.GridLayout.spec(
+                    android.widget.GridLayout.UNDEFINED, 1f
+                )
+            })
+        }
+
+        content.addView(grid)
+
+        val pageIndicator = text(
+            (0..2).joinToString("   ") {
+                if (it == homePage) "●" else "○"
+            },
+            15f,
+            Color.WHITE
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        content.addView(
+            pageIndicator,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(30)
+            )
+        )
+
+        gap(content, 12)
 
         widgetContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         content.addView(widgetContainer)
-
         restoreWidgets()
 
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(0x66000000)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+
+        apps.take(4).forEach { app ->
+            val icon = ImageView(this).apply {
+                setImageDrawable(app.loadIcon(packageManager))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setOnClickListener {
+                    packageManager.getLaunchIntentForPackage(
+                        app.activityInfo.packageName
+                    )?.let { startActivity(it) }
+                }
+            }
+            dock.addView(icon, LinearLayout.LayoutParams(0, dp(58), 1f))
+        }
+
+
+root.addView(dock, LinearLayout.LayoutParams(
+    ViewGroup.LayoutParams.MATCH_PARENT, dp(66)
+))
+
+// MAZ_LAUNCHER_BOTTOM_NAV
+val navigation = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    gravity = Gravity.CENTER
+    background = rounded(0x66000000)
+    setPadding(dp(4), dp(4), dp(4), dp(4))
+}
+
+navigation.addView(
+    button("▦ Виджеты") { showWidgets() },
+    LinearLayout.LayoutParams(0, dp(52), 1f)
+)
+navigation.addView(
+    button("⚙ Настройки") { showSettings() },
+    LinearLayout.LayoutParams(0, dp(52), 1f)
+)
+
+root.addView(navigation, LinearLayout.LayoutParams(
+    ViewGroup.LayoutParams.MATCH_PARENT, dp(60)
+))
+
+
+        root.setOnLongClickListener {
+            showDesktopMenu()
+            true
+        }
+        content.setOnLongClickListener {
+            showDesktopMenu()
+            true
+        }
+
+        attachGlobalLongPress(root)
+
         setContentView(root)
     }
 
+    private fun showDesktopMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("Рабочий стол")
+            .setItems(arrayOf(
+                "Виджеты",
+                "Обои",
+                "Настройки рабочего стола",
+                "Все приложения"
+            )) { _, which ->
+                when (which) {
+                    0 -> pickWidget()
+                    1 -> startActivity(
+                        Intent(Intent.ACTION_SET_WALLPAPER)
+                    )
+                    2 -> showSettings()
+                    3 -> showApps()
+                }
+            }
+            .show()
+    }
 
-    // MAZ_PIXEL_WEATHER
+
+        // MAZ_PIXEL_WEATHER
     private fun requestWeatherLocation() {
         val coarse = checkSelfPermission(
             Manifest.permission.ACCESS_COARSE_LOCATION
@@ -326,8 +557,7 @@ class MainActivity : Activity() {
             if (grantResults.any {
                 it == PackageManager.PERMISSION_GRANTED
             }) {
-                requestWeatherLocation()
-            } else {
+                    } else {
                 weatherText.text = "Разреши геолокацию для отображения погоды"
             }
         }
@@ -459,6 +689,7 @@ class MainActivity : Activity() {
                     addWidgetView(pendingWidgetId)
                 }
                 pendingWidgetId = -1
+                if (currentScreen == "widgets") showHome()
             }
         }
     }
@@ -505,6 +736,7 @@ class MainActivity : Activity() {
             saveWidgetId(id)
             addWidgetView(id)
             pendingWidgetId = -1
+            if (currentScreen == "widgets") showHome()
         }
     }
 
@@ -532,7 +764,21 @@ class MainActivity : Activity() {
     }
 
     private fun showApps() {
+        currentScreen = "apps"
         root = makeRoot()
+
+        data class AppEntry(
+            val packageName: String,
+            val label: String,
+            val icon: android.graphics.drawable.Drawable
+        )
+
+        val handler = android.os.Handler(Looper.getMainLooper())
+        val generation = java.util.concurrent.atomic.AtomicInteger(0)
+        val screenRoot = root
+
+        var cachedApps: List<AppEntry>? = null
+        var pendingSearch: Runnable? = null
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -543,9 +789,7 @@ class MainActivity : Activity() {
             text("Приложения", 25f, accent, true),
             LinearLayout.LayoutParams(0, dp(48), 1f)
         )
-
         root.addView(header)
-
         gap(root, 8)
 
         val search = EditText(this).apply {
@@ -559,13 +803,9 @@ class MainActivity : Activity() {
             background = rounded(panel)
         }
 
-        root.addView(
-            search,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(52)
-            )
-        )
+        root.addView(search, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+        ))
 
         gap(root, 12)
 
@@ -576,55 +816,48 @@ class MainActivity : Activity() {
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-
         scroll.addView(grid)
 
-        root.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
 
-        val empty = text(
-            "Приложения не найдены",
-            16f,
-            Color.LTGRAY
-        ).apply {
+        val empty = text("Приложения не найдены", 16f, Color.LTGRAY).apply {
             gravity = Gravity.CENTER
             visibility = android.view.View.GONE
         }
 
-        root.addView(
-            empty,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(70)
-            )
-        )
+        root.addView(empty, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(70)
+        ))
 
-        fun fill(query: String) {
+        fun showOptions(app: AppEntry) {
+            android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle(app.label)
+                .setItems(arrayOf(
+                    "Информация о приложении",
+                    "Поделиться приложением"
+                )) { _, which ->
+                    if (which == 0) {
+                        startActivity(Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${app.packageName}")
+                        ))
+                    } else {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, app.packageName)
+                        }
+                        startActivity(Intent.createChooser(share, "Поделиться"))
+                    }
+                }.show()
+        }
+
+        fun renderApps(apps: List<AppEntry>) {
             grid.removeAllViews()
 
-            val intent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-
-            val apps = packageManager.queryIntentActivities(intent, 0)
-                .distinctBy { it.activityInfo.packageName }
-                .filter {
-                    it.loadLabel(packageManager).toString()
-                        .contains(query.trim(), ignoreCase = true)
-                }
-                .sortedBy {
-                    it.loadLabel(packageManager).toString().lowercase()
-                }
-
-            empty.visibility =
-                if (apps.isEmpty()) android.view.View.VISIBLE
-                else android.view.View.GONE
+            empty.visibility = if (apps.isEmpty())
+                android.view.View.VISIBLE else android.view.View.GONE
 
             val columns = 4
 
@@ -641,83 +874,156 @@ class MainActivity : Activity() {
                         setPadding(dp(3), dp(8), dp(3), dp(8))
                         isClickable = true
                         isFocusable = true
-                        background = android.util.TypedValue().let {
-                            val out = android.util.TypedValue()
-                            theme.resolveAttribute(
-                                android.R.attr.selectableItemBackground,
-                                out,
-                                true
-                            )
-                            if (out.resourceId != 0)
-                                getDrawable(out.resourceId)
-                            else null
-                        }
+
+                        val out = android.util.TypedValue()
+                        theme.resolveAttribute(
+                            android.R.attr.selectableItemBackground,
+                            out, true
+                        )
+                        background = if (out.resourceId != 0)
+                            getDrawable(out.resourceId) else null
 
                         setOnClickListener {
-                            val launch = packageManager
-                                .getLaunchIntentForPackage(
-                                    app.activityInfo.packageName
-                                )
+                            val launch =
+                                packageManager.getLaunchIntentForPackage(app.packageName)
+                            if (launch != null) startActivity(launch)
+                        }
 
-                            if (launch != null) {
-                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                startActivity(launch)
+                        setOnLongClickListener {
+                            showOptions(app)
+                            true
+                        }
+
+                        var sx = 0f
+                        var sy = 0f
+
+                        setOnTouchListener { _, event ->
+                            when (event.action) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    sx = event.rawX
+                                    sy = event.rawY
+                                    false
+                                }
+                                android.view.MotionEvent.ACTION_UP -> {
+                                    val dx = event.rawX - sx
+                                    val dy = event.rawY - sy
+
+                                    if (kotlin.math.abs(dx) > dp(55) &&
+                                        kotlin.math.abs(dx) >
+                                        kotlin.math.abs(dy) * 1.3f
+                                    ) {
+                                        if (dx > 0) {
+                                            startActivity(Intent(
+                                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:${app.packageName}")
+                                            ))
+                                        } else {
+                                            showOptions(app)
+                                        }
+                                        true
+                                    } else false
+                                }
+                                else -> false
                             }
                         }
                     }
 
                     val icon = ImageView(this).apply {
-                        setImageDrawable(app.loadIcon(packageManager))
+                        setImageDrawable(app.icon)
                         scaleType = ImageView.ScaleType.FIT_CENTER
                     }
 
-                    cell.addView(
-                        icon,
-                        LinearLayout.LayoutParams(dp(48), dp(48))
-                    )
+                    cell.addView(icon, LinearLayout.LayoutParams(
+                        dp(48), dp(48)
+                    ))
 
-                    val label = text(
-                        app.loadLabel(packageManager).toString(),
-                        11f,
-                        Color.WHITE
-                    ).apply {
+                    val label = text(app.label, 11f, Color.WHITE).apply {
                         gravity = Gravity.CENTER
                         maxLines = 2
                         ellipsize = android.text.TextUtils.TruncateAt.END
                     }
 
-                    cell.addView(
-                        label,
-                        LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            dp(34)
-                        )
-                    )
+                    cell.addView(label, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
+                    ))
 
-                    row.addView(
-                        cell,
-                        LinearLayout.LayoutParams(0, dp(96), 1f)
-                    )
+                    row.addView(cell, LinearLayout.LayoutParams(
+                        0, dp(96), 1f
+                    ))
                 }
 
                 repeat(columns - group.size) {
-                    row.addView(
-                        android.view.View(this),
-                        LinearLayout.LayoutParams(0, dp(96), 1f)
-                    )
+                    row.addView(android.view.View(this),
+                        LinearLayout.LayoutParams(0, dp(96), 1f))
                 }
 
-                grid.addView(
-                    row,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                )
+                grid.addView(row, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
             }
         }
 
-        fill("")
+        fun scheduleSearch(query: String) {
+            val request = generation.incrementAndGet()
+
+            pendingSearch?.let { handler.removeCallbacks(it) }
+
+            val task = Runnable {
+                Thread {
+                    try {
+                        if (cachedApps == null) {
+                            val intent = Intent(Intent.ACTION_MAIN).apply {
+                                addCategory(Intent.CATEGORY_LAUNCHER)
+                            }
+
+                            cachedApps =
+                                packageManager.queryIntentActivities(intent, 0)
+                                    .distinctBy {
+                                        it.activityInfo.packageName
+                                    }
+                                    .map { info ->
+                                        AppEntry(
+                                            info.activityInfo.packageName,
+                                            info.loadLabel(packageManager).toString(),
+                                            info.loadIcon(packageManager)
+                                        )
+                                    }
+                                    .sortedBy {
+                                        it.label.lowercase(Locale.ROOT)
+                                    }
+                        }
+
+                        val q = query.trim()
+                        val results = cachedApps!!.filter {
+                            it.label.contains(q, ignoreCase = true) ||
+                            it.packageName.contains(q, ignoreCase = true)
+                        }
+
+                        runOnUiThread {
+                            if (generation.get() == request &&
+                                root === screenRoot &&
+                                currentScreen == "apps"
+                            ) {
+                                renderApps(results)
+                                scroll.scrollTo(0, 0)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            if (generation.get() == request &&
+                                root === screenRoot
+                            ) {
+                                empty.visibility = android.view.View.VISIBLE
+                            }
+                        }
+                    }
+                }.start()
+            }
+
+            pendingSearch = task
+            handler.postDelayed(task, 200L)
+        }
 
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(
@@ -727,8 +1033,7 @@ class MainActivity : Activity() {
             override fun onTextChanged(
                 s: CharSequence?, start: Int, before: Int, count: Int
             ) {
-                fill(s?.toString() ?: "")
-                scroll.scrollTo(0, 0)
+                scheduleSearch(s?.toString() ?: "")
             }
 
             override fun afterTextChanged(s: Editable?) {}
@@ -736,16 +1041,121 @@ class MainActivity : Activity() {
 
         gap(root, 8)
 
-        root.addView(
-            button("⌂   На главный экран") {
-                showHome()
-            }
-        )
+        root.addView(button("⌂   На главный экран") {
+            showHome()
+        })
 
+        attachGlobalLongPress(root)
+        setContentView(root)
+        scheduleSearch("")
+    }
+    private fun showWidgets() {
+        currentScreen = "widgets"
+        root = makeRoot()
+
+        root.addView(text("Все виджеты", 27f, accent, true))
+        gap(root, 8)
+
+        root.addView(text(
+            "Выбери виджет, чтобы добавить его на рабочий стол.",
+            14f, Color.LTGRAY
+        ))
+
+        gap(root, 8)
+
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(list)
+
+        val providers = try {
+            manager.installedProviders.sortedBy {
+                it.loadLabel(packageManager).toString().lowercase()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (providers.isEmpty()) {
+            list.addView(text(
+                "Установленные виджеты не найдены.",
+                16f, Color.LTGRAY
+            ))
+        } else {
+            providers.forEach { provider ->
+                val label = try {
+                    provider.loadLabel(packageManager).toString()
+                } catch (_: Exception) {
+                    provider.provider.className
+                }
+
+                list.addView(button(
+                    "$label\n${provider.provider.packageName}"
+                ) {
+                    addWidgetProvider(provider)
+                })
+
+                gap(list, 6)
+            }
+        }
+
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        gap(root)
+
+        root.addView(button("Открыть системный список виджетов") {
+            pickWidget()
+        })
+
+        gap(root)
+
+        root.addView(button("⌂ На главный экран") {
+            showHome()
+        })
+
+        attachGlobalLongPress(root)
         setContentView(root)
     }
 
+    private fun addWidgetProvider(
+        info: android.appwidget.AppWidgetProviderInfo
+    ) {
+        val id = host.allocateAppWidgetId()
+        pendingWidgetId = id
+
+        try {
+            if (manager.bindAppWidgetIdIfAllowed(id, info.provider)) {
+                configureWidget(id)
+            } else {
+                val intent = Intent(
+                    AppWidgetManager.ACTION_APPWIDGET_BIND
+                ).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    putExtra(
+                        AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,
+                        info.provider
+                    )
+                }
+
+                startActivityForResult(intent, BIND_WIDGET)
+            }
+        } catch (e: Exception) {
+            host.deleteAppWidgetId(id)
+            pendingWidgetId = -1
+
+            Toast.makeText(
+                this,
+                "Не удалось добавить виджет",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun showSettings() {
+        currentScreen = "settings"
         root = makeRoot()
         root.addView(text("Настройки", 26f, accent, true))
         gap(root)
@@ -761,18 +1171,20 @@ class MainActivity : Activity() {
         })
         gap(root)
 
-        root.addView(button("О MazLauncher 1.0") {
+        root.addView(button("О MazLauncher 1.2") {
             showAbout()
         })
         gap(root)
 
         root.addView(button("Назад") { showHome() })
+        attachGlobalLongPress(root)
         setContentView(root)
     }
 
     private fun showAbout() {
+        currentScreen = "about"
         root = makeRoot()
-        root.addView(text("MazLauncher 1.0", 27f, accent, true))
+        root.addView(text("MazLauncher 1.2", 27f, accent, true))
         gap(root)
         root.addView(text(
             "Android Launcher на Kotlin.\n\n" +
@@ -790,6 +1202,7 @@ class MainActivity : Activity() {
             checkUpdates()
         })
         gap(root)
+        attachGlobalLongPress(root)
         setContentView(root)
     }
 
@@ -797,6 +1210,31 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         showHome()
     }
+
+
+private fun isNewerVersion(remote: String, current: String): Boolean {
+    val remoteParts = remote.removePrefix("v")
+        .split(Regex("[^0-9]+"))
+        .filter { it.isNotEmpty() }
+        .mapNotNull { it.toLongOrNull() }
+
+    val currentParts = current.removePrefix("v")
+        .split(Regex("[^0-9]+"))
+        .filter { it.isNotEmpty() }
+        .mapNotNull { it.toLongOrNull() }
+
+    if (remoteParts.isEmpty() || currentParts.isEmpty()) return false
+
+    for (i in 0 until maxOf(remoteParts.size, currentParts.size)) {
+        val r = remoteParts.getOrElse(i) { 0L }
+        val c = currentParts.getOrElse(i) { 0L }
+
+        if (r > c) return true
+        if (r < c) return false
+    }
+
+    return false
+}
 
 private fun checkUpdates() {
     Thread {
@@ -825,7 +1263,7 @@ private fun checkUpdates() {
 
             runOnUiThread {
                 val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
-                if (tag.removePrefix("v") != current.removePrefix("v") && apkUrl.isNotEmpty()) {
+                if (isNewerVersion(tag, current) && apkUrl.isNotEmpty()) {
                     AlertDialog.Builder(this)
                         .setTitle("Доступно обновление $tag")
                         .setMessage("Установлена версия $current")

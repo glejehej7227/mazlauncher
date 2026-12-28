@@ -11,17 +11,32 @@ import kotlin.concurrent.thread
 
 object UpdateManager {
 
-    private const val CURRENT_VERSION = "1.0"
-
-    // Замени на адрес своего GitHub-репозитория
     private const val GITHUB_API =
         "https://api.github.com/repos/Glejehej7227/MazLauncher/releases/latest"
 
+    private fun compareVersions(a: String, b: String): Int? {
+        val regex = Regex("^v?(\\d+(?:\\.\\d+)*)$")
+        val ma = regex.matchEntire(a.trim()) ?: return null
+        val mb = regex.matchEntire(b.trim()) ?: return null
+
+        val va = ma.groupValues[1].split(".").map { it.toInt() }
+        val vb = mb.groupValues[1].split(".").map { it.toInt() }
+
+        for (i in 0 until maxOf(va.size, vb.size)) {
+            val x = va.getOrElse(i) { 0 }
+            val y = vb.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
+
     fun check(activity: Activity) {
         thread {
+            var connection: HttpURLConnection? = null
+
             try {
-                val connection =
-                    URL(GITHUB_API).openConnection() as HttpURLConnection
+                connection = URL(GITHUB_API)
+                    .openConnection() as HttpURLConnection
 
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 10000
@@ -31,41 +46,69 @@ object UpdateManager {
                     "application/vnd.github+json"
                 )
 
+                val code = connection.responseCode
+
+                if (code != 200) {
+                    throw Exception("GitHub HTTP $code")
+                }
+
                 val response = connection.inputStream
                     .bufferedReader()
                     .use { it.readText() }
 
-                connection.disconnect()
-
                 val release = JSONObject(response)
                 val version = release.getString("tag_name")
-                val description = release.optString("body", "Нет описания")
+                val description = release.optString(
+                    "body",
+                    "Нет описания"
+                )
                 val page = release.getString("html_url")
 
+                val installed = activity.packageManager
+                    .getPackageInfo(activity.packageName, 0)
+                    .versionName ?: throw Exception("Версия приложения неизвестна")
+
+                val comparison = compareVersions(version, installed)
+
                 activity.runOnUiThread {
-                    if (version.removePrefix("v") != CURRENT_VERSION) {
-                        showUpdate(
-                            activity,
-                            version,
-                            description,
-                            page
-                        )
-                    } else {
-                        Toast.makeText(
-                            activity,
-                            "Установлена последняя версия",
-                            Toast.LENGTH_LONG
-                        ).show()
+                    when {
+                        comparison == null -> {
+                            Toast.makeText(
+                                activity,
+                                "Не удалось сравнить версии: $version",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+
+                        comparison > 0 -> {
+                            showUpdate(
+                                activity,
+                                version,
+                                description,
+                                page
+                            )
+                        }
+
+                        else -> {
+                            Toast.makeText(
+                                activity,
+                                "Установлена последняя версия ($installed)",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
+
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     Toast.makeText(
                         activity,
-                        "Не удалось проверить обновления",
+                        "Не удалось проверить обновления: ${e.message}",
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            } finally {
+                connection?.disconnect()
             }
         }
     }
