@@ -1164,6 +1164,10 @@ root.addView(navigation, LinearLayout.LayoutParams(
             showApps()
         })
         gap(root)
+        root.addView(button("↻ Проверить обновления") {
+            checkUpdates()
+        })
+        gap(root)
 
         root.addView(button("Добавить виджет") {
             showHome()
